@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<title>请输入密码</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { background: #f6f6f4; color: #1a1a1a; font: 16px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; display: flex; align-items: center; justify-content: center; }
+  form, #wait { width: min(340px, calc(100vw - 40px)); box-sizing: border-box; }
+  form { background: #fff; border: 1px solid #e3e3df; border-radius: 12px; padding: 24px; }
+  label.t { display: block; font-size: 18px; font-weight: 600; margin-bottom: 12px; }
+  input[type=password], input[type=text] { width: 100%; box-sizing: border-box; font-size: 17px; padding: 11px 12px; border: 1px solid #c9c9c4; border-radius: 8px; }
+  input:focus { outline: 2px solid #2f62b5; outline-offset: 1px; }
+  .opt { display: flex; justify-content: space-between; gap: 12px; margin: 12px 0 16px; font-size: 14px; color: #555; }
+  .opt label { display: inline-flex; align-items: center; gap: 6px; }
+  button { width: 100%; font-size: 16px; font-weight: 600; padding: 11px; border: 0; border-radius: 8px; background: #2f62b5; color: #fff; }
+  button:disabled { opacity: .6; }
+  #msg { min-height: 1.6em; margin: 12px 0 0; font-size: 14px; color: #b3261e; }
+  #wait { text-align: center; color: #666; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<p id="wait">正在打开…</p>
+<form id="f" hidden>
+  <label class="t" for="p">请输入密码</label>
+  <input id="p" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false">
+  <div class="opt">
+    <label><input id="show" type="checkbox"> 显示密码</label>
+    <label><input id="keep" type="checkbox" checked> 这台设备记住</label>
+  </div>
+  <button id="go">打开</button>
+  <p id="msg" role="alert"></p>
+</form>
+<noscript>请打开浏览器的 JavaScript 再看。</noscript>
+<script>
+(function () {
+  var SALT = 'rKFXIUSUcxCu/ffc9DxYhg==', ITER = 600000, K = 'mgxx-key:' + SALT;
+  var $ = function (i) { return document.getElementById(i); };
+  var name = (location.pathname.split('/').pop() || 'index').replace(/\.html$/, '') || 'index';
+  var file = null;
+  function un64(s) { return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); }
+  function to64(b) { return btoa(String.fromCharCode.apply(null, new Uint8Array(b))); }
+  function get() { try { return localStorage.getItem(K) || sessionStorage.getItem(K); } catch (e) { return null; } }
+  function put(v, keep) { try { (keep ? localStorage : sessionStorage).setItem(K, v); } catch (e) {} }
+  function forget() { try { localStorage.removeItem(K); sessionStorage.removeItem(K); } catch (e) {} }
+  function form(msg) { $('wait').hidden = true; $('f').hidden = false; $('msg').textContent = msg || ''; $('go').disabled = false; $('go').textContent = '打开'; $('p').focus(); }
+
+  function load() {
+    if (file) return Promise.resolve(file);
+    return fetch('x/' + name + '.bin', { cache: 'no-cache' }).then(function (r) {
+      if (!r.ok) throw { say: '这一页没找到，请回到首页再试。' };
+      return r.arrayBuffer();
+    }, function () { throw { say: '网络没连上，请稍后再试。' }; }).then(function (b) { return (file = b); });
+  }
+  function open(raw) {
+    var bad = {};
+    return Promise.all([load(), crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt'])]).then(function (a) {
+      return crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(a[0], 0, 12) }, a[1], new Uint8Array(a[0], 12))
+        .catch(function () { throw bad; });
+    }).then(function (gz) {
+      return new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    }).catch(function (e) { throw e === bad ? { wrong: true } : e; });
+  }
+  function show(html) {
+    document.open(); document.write(html); document.close();
+    var id = decodeURIComponent(location.hash.slice(1));
+    if (!id) return;
+    var go = function () { var el = document.getElementById(id); if (el) el.scrollIntoView(); };
+    if (document.readyState === 'complete') setTimeout(go, 60);
+    else window.addEventListener('load', function () { setTimeout(go, 60); });
+  }
+  function say(e) { return (e && e.say) || '打不开：这个浏览器可能太旧，请更新系统，或换 Chrome、Safari 试试。'; }
+
+  if (!window.crypto || !crypto.subtle || !window.DecompressionStream) { form(say()); $('go').disabled = true; return; }
+
+  $('show').onchange = function () { $('p').type = this.checked ? 'text' : 'password'; };
+  $('f').onsubmit = function (ev) {
+    ev.preventDefault();
+    var pw = $('p').value.normalize('NFKC').trim(), keep = $('keep').checked, raw;
+    if (!pw) return form('还没有输入密码。');
+    $('msg').textContent = ''; $('go').disabled = true; $('go').textContent = '正在打开…';
+    crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']).then(function (k) {
+      return crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: un64(SALT), iterations: ITER }, k, 256);
+    }).then(function (b) { raw = b; return open(b); }).then(function (html) { put(to64(raw), keep); show(html); })
+      .catch(function (e) { form(e && e.wrong ? '密码不对，再试一次。' : say(e)); $('p').select(); });
+  };
+
+  var saved = get();
+  if (!saved) return form();
+  open(un64(saved)).then(show).catch(function (e) {
+    if (e && e.wrong) { forget(); form('密码换过了，请重新输入。'); } else form(say(e));
+  });
+})();
+</script>
+</body>
+</html>
